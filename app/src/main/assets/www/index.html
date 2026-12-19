@@ -1,0 +1,1784 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>AR Tactical Ops // LAN FPS</title>
+
+  <style>
+    :root {
+      --tac-green: #6ee7b7;
+      --tac-green-dim: rgba(110, 231, 183, 0.25);
+      --tac-amber: #f59e0b;
+      --tac-red: #ef4444;
+      --tac-olive-bg: #0c100b;
+      --tac-panel: rgba(14, 19, 13, 0.88);
+      --tac-border: rgba(110, 231, 183, 0.38);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    input, textarea {
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: radial-gradient(circle at center, #182016 0%, #090c08 100%);
+      color: #e5e7eb;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      touch-action: manipulation;
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    /* Camera & Canvas Layers */
+    #cameraFeed {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 1;
+      background: transparent;
+    }
+
+    #overlayCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    .scanlines {
+      position: fixed;
+      inset: 0;
+      z-index: 3;
+      pointer-events: none;
+      background: repeating-linear-gradient(
+        0deg,
+        rgba(0, 0, 0, 0.09) 0px,
+        rgba(0, 0, 0, 0.09) 1px,
+        transparent 1px,
+        transparent 3px
+      );
+      opacity: 0.45;
+    }
+
+    #damageVignette {
+      position: fixed;
+      inset: 0;
+      z-index: 4;
+      pointer-events: none;
+      background: radial-gradient(circle, transparent 38%, rgba(220, 38, 38, 0.85) 100%);
+      opacity: 0;
+      transition: opacity 0.14s ease-out;
+    }
+
+    #muzzleFlash {
+      position: fixed;
+      inset: 0;
+      z-index: 4;
+      pointer-events: none;
+      background: radial-gradient(circle at 82% 82%, rgba(251, 191, 36, 0.5) 0%, transparent 45%);
+      opacity: 0;
+      transition: opacity 0.06s ease-out;
+    }
+
+    @keyframes recoilShake {
+      0% { transform: translate(0, 0) scale(1); }
+      25% { transform: translate(-3px, -5px) scale(1.012); }
+      60% { transform: translate(2px, 2px) scale(1.004); }
+      100% { transform: translate(0, 0) scale(1); }
+    }
+    .shake { animation: recoilShake 0.12s ease-out; }
+
+    /* Panel utility */
+    .tac-panel {
+      background: var(--tac-panel);
+      border: 1px solid var(--tac-border);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border-radius: 6px;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Crosshair (hidden until inGame === true) */
+    #crosshair {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      width: 60px;
+      height: 60px;
+      transform: translate(-50%, -50%);
+      z-index: 12;
+      pointer-events: none;
+      transition: transform 0.07s ease-out;
+    }
+    .ch-line {
+      position: absolute;
+      background: #4ade80;
+      box-shadow: 0 0 6px rgba(74, 222, 128, 0.75);
+      transition: all 0.08s ease-out;
+    }
+    .ch-top { width: 2px; height: 14px; top: 4px; left: 29px; }
+    .ch-bottom { width: 2px; height: 14px; bottom: 4px; left: 29px; }
+    .ch-left { width: 14px; height: 2px; left: 4px; top: 29px; }
+    .ch-right { width: 14px; height: 2px; right: 4px; top: 29px; }
+    .ch-dot {
+      position: absolute;
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: #4ade80;
+      top: 28px;
+      left: 28px;
+    }
+    #crosshair.locked .ch-line, #crosshair.locked .ch-dot {
+      background: #f59e0b;
+      box-shadow: 0 0 10px rgba(245, 158, 11, 0.9);
+    }
+    #crosshair.locked-head .ch-line, #crosshair.locked-head .ch-dot {
+      background: #ef4444;
+      box-shadow: 0 0 12px rgba(239, 68, 68, 0.95);
+    }
+    #crosshair.firing { transform: translate(-50%, -50%) scale(1.3); }
+
+    /* Hitmarker X */
+    #hitmarker {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      width: 42px;
+      height: 42px;
+      transform: translate(-50%, -50%) rotate(45deg);
+      z-index: 13;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.08s ease-out;
+    }
+    #hitmarker.active { opacity: 1; }
+    #hitmarker.headshot .hm-bar { background: #ef4444; box-shadow: 0 0 10px #ef4444; }
+    .hm-bar { position: absolute; background: #fff; box-shadow: 0 0 6px #fff; }
+    .hm-h { width: 100%; height: 2.5px; top: 50%; transform: translateY(-50%); }
+    .hm-v { height: 100%; width: 2.5px; left: 50%; transform: translateX(-50%); }
+
+    /* Lock Badge */
+    #lockIndicator {
+      position: fixed;
+      top: calc(50% + 40px);
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 12;
+      pointer-events: none;
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      padding: 3px 10px;
+      border-radius: 4px;
+      background: rgba(0, 0, 0, 0.8);
+      border: 1px solid #f59e0b;
+      color: #f59e0b;
+    }
+    #lockIndicator.head {
+      border-color: #ef4444;
+      color: #f87171;
+    }
+
+    /* HUD */
+    #gameHud {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 10px;
+    }
+    .hud-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+    }
+    .hud-bottom {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 8px;
+    }
+    .pointer { pointer-events: auto; }
+
+    .btn-tac {
+      background: rgba(18, 25, 17, 0.9);
+      border: 1px solid var(--tac-border);
+      color: var(--tac-green);
+      border-radius: 5px;
+      padding: 6px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      cursor: pointer;
+    }
+    .btn-tac:active { transform: scale(0.95); }
+    .btn-amber { border-color: rgba(245, 158, 11, 0.55); color: #fcd34d; }
+    .btn-red { border-color: rgba(239, 68, 68, 0.55); color: #fca5a5; }
+    .btn-primary {
+      background: #059669;
+      border: 1px solid #34d399;
+      color: #fff;
+      padding: 11px 14px;
+      font-size: 13px;
+      letter-spacing: 0.14em;
+      width: 100%;
+    }
+
+    .fire-btn {
+      width: 82px;
+      height: 82px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 30% 30%, #ef4444, #991b1b);
+      border: 3px solid rgba(254, 202, 202, 0.6);
+      box-shadow: 0 0 22px rgba(239, 68, 68, 0.5), inset 0 2px 8px rgba(255, 255, 255, 0.25);
+      color: #fff;
+      font-weight: 800;
+      font-size: 14px;
+      letter-spacing: 0.1em;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    .fire-btn:active { transform: scale(0.92); }
+
+    /* Non-blocking Camera Banner */
+    #camBanner {
+      position: fixed;
+      top: 64px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 35;
+      width: min(94%, 440px);
+      background: rgba(15, 12, 10, 0.92);
+      border: 1px solid rgba(245, 158, 11, 0.65);
+      border-radius: 6px;
+      padding: 8px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      color: #fde68a;
+    }
+
+    /* Lobby Overlay (z-index: 100, visible on load!) */
+    #lobbyOverlay {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      background: radial-gradient(circle at center, rgba(20, 28, 18, 0.94) 0%, rgba(8, 11, 7, 0.98) 100%);
+      overflow-y: auto;
+    }
+    .lobby-card {
+      width: 100%;
+      max-width: 420px;
+      background: rgba(14, 19, 13, 0.96);
+      border: 1px solid rgba(110, 231, 183, 0.45);
+      border-radius: 10px;
+      padding: 18px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7);
+    }
+    .lobby-input {
+      width: 100%;
+      background: rgba(0, 0, 0, 0.65);
+      border: 1px solid rgba(110, 231, 183, 0.4);
+      border-radius: 6px;
+      padding: 10px 12px;
+      color: #fff;
+      font-size: 14px;
+      text-transform: uppercase;
+      outline: none;
+    }
+    .lobby-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin: 12px 0;
+    }
+    .tab-btn {
+      padding: 8px 4px;
+      border-radius: 5px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      background: rgba(0, 0, 0, 0.45);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #d1d5db;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: rgba(16, 185, 129, 0.25);
+      border-color: #34d399;
+      color: #a7f3d0;
+    }
+
+    textarea.sdp-box {
+      width: 100%;
+      background: rgba(0, 0, 0, 0.75);
+      border: 1px solid rgba(110, 231, 183, 0.35);
+      border-radius: 5px;
+      padding: 6px;
+      color: #6ee7b7;
+      font-size: 10px;
+      resize: none;
+    }
+
+    /* Modals */
+    #scoreboardModal, #respawnOverlay {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      background: rgba(0, 0, 0, 0.82);
+      backdrop-filter: blur(5px);
+    }
+    #respawnOverlay {
+      flex-direction: column;
+      z-index: 90;
+    }
+    table.sb-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    table.sb-table th, table.sb-table td {
+      padding: 6px 4px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Background Video & AR Overlay Canvas -->
+  <video id="cameraFeed" autoplay playsinline muted></video>
+  <canvas id="overlayCanvas"></canvas>
+  <div class="scanlines"></div>
+  <div id="damageVignette"></div>
+  <div id="muzzleFlash"></div>
+
+  <!-- Center Crosshair (HIDDEN on load until inGame === true) -->
+  <div id="crosshair" class="hidden">
+    <div class="ch-line ch-top"></div>
+    <div class="ch-line ch-bottom"></div>
+    <div class="ch-line ch-left"></div>
+    <div class="ch-line ch-right"></div>
+    <div class="ch-dot"></div>
+  </div>
+
+  <!-- Hitmarker X -->
+  <div id="hitmarker">
+    <div class="hm-bar hm-h"></div>
+    <div class="hm-bar hm-v"></div>
+  </div>
+
+  <!-- Lock-On Indicator -->
+  <div id="lockIndicator" class="hidden mono">TARGET LOCKED</div>
+
+  <!-- Non-blocking Camera Status Banner -->
+  <div id="camBanner" class="hidden">
+    <span id="camBannerText" class="mono">Camera blocked or unavailable — running SIM TARGET mode. Open in Chrome/Safari over HTTPS for live AR camera.</span>
+    <button id="btnRetryCamera" class="btn-tac" style="white-space:nowrap;">RETRY CAMERA</button>
+  </div>
+
+  <!-- Respawn Screen -->
+  <div id="respawnOverlay" class="hidden">
+    <div style="color:#ef4444; font-size:44px; font-weight:800; letter-spacing:0.2em;">K.I.A.</div>
+    <div id="killedByText" class="mono" style="color:#e5e7eb; font-size:13px; margin:8px 0 18px;">ELIMINATED</div>
+    <div class="mono" style="color:#fbbf24; font-size:16px;">
+      REDEPLOYING IN <span id="respawnTimer" style="color:#fff; font-size:28px; font-weight:700;">5</span>s
+    </div>
+  </div>
+
+  <!-- IN-GAME HUD (hidden until deployed) -->
+  <div id="gameHud" class="hidden">
+    <div class="hud-top">
+      <!-- Left: Status & Killfeed -->
+      <div style="display:flex; flex-direction:column; gap:4px; max-width:42vw;">
+        <div style="display:flex; flex-wrap:wrap; gap:4px;" class="pointer">
+          <span id="netBadge" class="tac-panel mono" style="font-size:10px; padding:2px 6px; color:#fcd34d;">SOLO</span>
+          <span id="aiBadge" class="tac-panel mono" style="font-size:10px; padding:2px 6px; color:#6ee7b7;">AI: STANDBY</span>
+        </div>
+        <div id="killfeed" class="mono" style="display:flex; flex-direction:column; gap:3px; font-size:10px; margin-top:2px;"></div>
+      </div>
+
+      <!-- Center: Match Timer -->
+      <div class="tac-panel mono" style="padding:4px 10px; text-align:center;">
+        <div id="compassStrip" style="font-size:9px; color:#6ee7b7; letter-spacing:0.12em;">N · 000°</div>
+        <div id="matchTimer" style="font-size:15px; font-weight:700; color:#fff;">10:00</div>
+      </div>
+
+      <!-- Right: Quick Controls -->
+      <div style="display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px;" class="pointer">
+        <button id="btnMute" class="btn-tac">SFX: ON</button>
+        <button id="btnScoreboard" class="btn-tac">STATS</button>
+        <button id="btnExitLobby" class="btn-tac btn-amber">LOBBY</button>
+      </div>
+    </div>
+
+    <div class="hud-bottom">
+      <!-- Left: HP & SIM Toggle -->
+      <div style="display:flex; flex-direction:column; gap:6px; width:165px;" class="pointer">
+        <div class="tac-panel" style="padding:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:4px;">
+            <span id="hudCallsign" class="mono" style="font-size:10px; color:#6ee7b7;">ALPHA-1</span>
+            <span class="mono" style="font-size:11px; color:#fff;"><strong id="hpValue" style="font-size:15px; color:#34d399;">100</strong>/100</span>
+          </div>
+          <div style="width:100%; height:9px; background:rgba(0,0,0,0.7); border-radius:3px; overflow:hidden; border:1px solid rgba(255,255,255,0.12);">
+            <div id="hpBar" style="height:100%; width:100%; background:#34d399; transition:width 0.18s ease;"></div>
+          </div>
+        </div>
+        <button id="btnToggleSim" class="btn-tac btn-amber mono">SIM: OFF</button>
+      </div>
+
+      <!-- Right: Weapon, Ammo, Reload & Fire -->
+      <div style="display:flex; align-items:flex-end; gap:10px;" class="pointer">
+        <div style="display:flex; flex-direction:column; align-items:flex-end; gap:5px;">
+          <button id="btnSwitchWeapon" class="btn-tac btn-amber mono">[ M4A1 RIFLE ]</button>
+          <div class="tac-panel mono" style="padding:6px 10px; text-align:right; min-width:96px;">
+            <div id="reloadWrap" class="hidden" style="width:100%; height:4px; background:rgba(0,0,0,0.6); border-radius:2px; overflow:hidden; margin-bottom:4px;">
+              <div id="reloadBar" style="height:100%; width:0%; background:#f59e0b;"></div>
+            </div>
+            <span id="ammoMag" style="font-size:22px; font-weight:700; color:#fff;">30</span>
+            <span style="font-size:12px; color:#9ca3af;"> / <span id="ammoReserve">90</span></span>
+          </div>
+          <button id="btnReload" class="btn-tac">RELOAD</button>
+        </div>
+
+        <button id="btnFire" class="fire-btn">
+          <span>FIRE</span>
+          <span class="mono" style="font-size:9px; opacity:0.85;">TAP</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SCOREBOARD MODAL -->
+  <div id="scoreboardModal" class="hidden">
+    <div class="lobby-card" style="max-width:400px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid rgba(255,255,255,0.12); padding-bottom:8px; margin-bottom:10px;">
+        <h2 style="margin:0; font-size:16px; color:#34d399; letter-spacing:0.1em;">LIVE SCOREBOARD // FFA</h2>
+        <button id="btnCloseScoreboard" class="btn-tac">CLOSE</button>
+      </div>
+      <table class="sb-table mono">
+        <thead>
+          <tr style="color:#9ca3af; text-align:left;">
+            <th>#</th>
+            <th>OPERATOR</th>
+            <th style="text-align:center;">K</th>
+            <th style="text-align:center;">D</th>
+            <th style="text-align:center;">K/D</th>
+            <th style="text-align:right;">HP</th>
+          </tr>
+        </thead>
+        <tbody id="scoreboardBody"></tbody>
+      </table>
+      <div style="margin-top:14px; display:flex; justify-content:space-between; align-items:center;">
+        <button id="btnResetMatch" class="btn-tac btn-red">RESET MATCH</button>
+        <span class="mono" style="font-size:10px; color:#9ca3af;">P2P WEBRTC SYNC</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOBBY OVERLAY (VISIBLE IMMEDIATELY ON LOAD, z-index: 100) -->
+  <div id="lobbyOverlay">
+    <div class="lobby-card">
+      <div style="text-align:center; margin-bottom:14px;">
+        <div style="font-size:22px; font-weight:800; letter-spacing:0.16em; color:#34d399;">AR TACTICAL OPS</div>
+        <div class="mono" style="font-size:10px; color:#9ca3af; margin-top:3px;">SERVERLESS LAN FPS // AI VISION + WEBRTC</div>
+      </div>
+
+      <label class="mono" style="display:block; font-size:10px; color:#9ca3af; margin-bottom:4px;">OPERATOR CALLSIGN</label>
+      <input id="inputCallsign" class="lobby-input mono" type="text" maxlength="12" value="ALPHA-1" />
+
+      <div class="lobby-tabs">
+        <button id="tabSolo" class="tab-btn active">SOLO RANGE</button>
+        <button id="tabHost" class="tab-btn">HOST LAN</button>
+        <button id="tabJoin" class="tab-btn">JOIN LAN</button>
+      </div>
+
+      <!-- SOLO PANEL -->
+      <div id="panelSolo">
+        <p style="font-size:12px; color:#d1d5db; line-height:1.45; margin:0 0 12px;">
+          Deploy immediately on one device. Uses rear camera + TensorFlow.js AI person detection. If the camera is blocked or unavailable, <strong style="color:#fcd34d;">SIM TARGET</strong> mode activates automatically on a radar grid.
+        </p>
+        <button id="btnDeploy" class="btn-tac btn-primary">DEPLOY TO RANGE</button>
+      </div>
+
+      <!-- HOST LAN PANEL -->
+      <div id="panelHost" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
+        <button id="btnHost" class="btn-tac btn-amber" style="padding:10px; font-size:12px;">1. HOST LAN (GENERATE OFFER)</button>
+        <div id="hostOfferWrap" class="hidden" style="display:flex; flex-direction:column; gap:6px;">
+          <div class="mono" style="font-size:10px; color:#fcd34d; line-height:1.4;">QR signaling is copy/paste only — SDP is too large for a readable QR at this size.</div>
+          <textarea id="txtHostOffer" class="sdp-box mono" rows="2" readonly placeholder="Offer code..."></textarea>
+          <button id="btnCopyOffer" class="btn-tac">COPY OFFER CODE</button>
+          <label class="mono" style="font-size:10px; color:#9ca3af; margin-top:4px;">2. PASTE CLIENT ANSWER (COPY IT ON THE CLIENT DEVICE)</label>
+          <textarea id="txtHostAnswerInput" class="sdp-box mono" rows="2" placeholder="Paste client answer code here..."></textarea>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+            <button id="btnScanAnswerQR" class="btn-tac">SCAN QR</button>
+            <button id="btnHostConnect" class="btn-tac btn-primary" style="padding:8px;">CONNECT</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- JOIN LAN PANEL -->
+      <div id="panelJoin" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
+        <label class="mono" style="font-size:10px; color:#9ca3af;">1. PASTE HOST OFFER (COPY IT ON THE HOST DEVICE)</label>
+        <textarea id="txtJoinOfferInput" class="sdp-box mono" rows="2" placeholder="Paste host offer code here..."></textarea>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+          <button id="btnScanOfferQR" class="btn-tac">SCAN QR</button>
+          <button id="btnJoin" class="btn-tac btn-amber">GEN ANSWER</button>
+        </div>
+        <div id="joinAnswerWrap" class="hidden" style="display:flex; flex-direction:column; gap:6px;">
+          <div class="mono" style="font-size:10px; color:#fcd34d; line-height:1.4;">QR signaling is copy/paste only — SDP is too large for a readable QR at this size.</div>
+          <textarea id="txtJoinAnswer" class="sdp-box mono" rows="2" readonly></textarea>
+          <button id="btnCopyAnswer" class="btn-tac">COPY ANSWER CODE</button>
+          <div class="mono" style="font-size:10px; color:#9ca3af; text-align:center;">Copy this code and paste it on the Host device.</div>
+        </div>
+      </div>
+
+      <!-- Inline QR Scanner -->
+      <div id="qrScannerBox" class="hidden" style="margin-top:10px; border:1px solid #34d399; border-radius:6px; padding:8px; background:#000; text-align:center;">
+        <div class="mono" style="font-size:10px; color:#6ee7b7; margin-bottom:4px;">SCANNING QR CODE...</div>
+        <video id="qrScanVideo" style="width:100%; max-height:150px; object-fit:cover; border-radius:4px;" autoplay playsinline muted></video>
+        <button id="btnCancelScan" class="btn-tac btn-red" style="margin-top:6px;">CANCEL SCAN</button>
+      </div>
+
+      <div id="lobbyToast" class="mono" style="margin-top:10px; text-align:center; font-size:11px; color:#fcd34d; min-height:16px;"></div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const loadedScripts = {};
+      function loadScriptOnce(url) {
+        if (loadedScripts[url]) return loadedScripts[url];
+        loadedScripts[url] = new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = url;
+          s.async = true;
+          s.onload = () => resolve(true);
+          s.onerror = () => {
+            s.remove();
+            reject(new Error('Failed to load ' + url));
+          };
+          document.head.appendChild(s);
+        }).catch(err => {
+          delete loadedScripts[url];
+          throw err;
+        });
+        return loadedScripts[url];
+      }
+
+      const WEAPONS = [
+        { id: 'M4A1', label: 'M4A1 RIFLE', mag: 30, reserve: 90, dmg: 25, headMult: 2.0, fireRate: 130, reloadMs: 1400 },
+        { id: 'MP5',  label: 'MP5 SMG',    mag: 32, reserve: 128, dmg: 18, headMult: 1.8, fireRate: 85,  reloadMs: 1200 },
+        { id: 'M9',   label: 'M9 PISTOL',  mag: 15, reserve: 60, dmg: 22, headMult: 2.2, fireRate: 210, reloadMs: 950 }
+      ];
+
+      let savedCallsign = 'ALPHA-1';
+      try {
+        const stored = localStorage.getItem('ar_tac_callsign');
+        if (stored) savedCallsign = stored;
+      } catch (err) {
+        console.warn('[storage] read failed', err);
+      }
+
+      const state = {
+        inGame: false,
+        id: 'P-' + Math.random().toString(36).slice(2, 7).toUpperCase(),
+        callsign: savedCallsign,
+        hp: 100,
+        maxHp: 100,
+        alive: true,
+        muted: false,
+        weaponIdx: 0,
+        ammo: WEAPONS.map(w => ({ mag: w.mag, reserve: w.reserve })),
+        reloading: false,
+        lastFire: 0,
+        matchSeconds: 600,
+        players: Object.create(null),
+        simMode: false,
+        camActive: false,
+        connected: false,
+        detections: [],
+        lockedTarget: null,
+        mode: 'solo',
+        detectionsAt: 0
+      };
+
+      const DUMMY_ID = 'SIM-1';
+      const PLAYER_ID_RE = /^[A-Z0-9-]{1,16}$/;
+      const MAX_NAME_LEN = 32;
+
+      const escHtml = s => String(s).replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+      const cleanName = v => (typeof v === 'string' ? v.slice(0, MAX_NAME_LEN) : '');
+      const clampNum = (v, lo, hi, fallback) =>
+        (typeof v === 'number' && Number.isFinite(v)) ? Math.min(hi, Math.max(lo, Math.round(v))) : fallback;
+
+      function ensurePlayer(id, callsign) {
+        if (typeof id !== 'string' || !PLAYER_ID_RE.test(id)) return null;
+        const name = cleanName(callsign);
+        let p = state.players[id];
+        if (!p) {
+          p = state.players[id] = { callsign: name || id, kills: 0, deaths: 0, hp: 100 };
+        } else if (name) {
+          p.callsign = name;
+        }
+        return p;
+      }
+      ensurePlayer(state.id, state.callsign);
+
+      const $ = id => document.getElementById(id);
+      const video = $('cameraFeed');
+      const canvas = $('overlayCanvas');
+      const ctx = canvas.getContext('2d');
+
+      $('inputCallsign').value = state.callsign;
+
+      function toast(msg) {
+        const el = $('lobbyToast');
+        el.textContent = msg;
+        setTimeout(() => { if (el.textContent === msg) el.textContent = ''; }, 3600);
+      }
+
+      function addKillfeed(msg, color = '#6ee7b7') {
+        const el = document.createElement('div');
+        el.className = 'tac-panel';
+        el.style.cssText = `padding:2px 6px; color:${color};`;
+        el.textContent = msg;
+        const kf = $('killfeed');
+        kf.prepend(el);
+        while (kf.children.length > 4) kf.lastChild.remove();
+        setTimeout(() => el.remove(), 6000);
+      }
+
+      function setInGameUI(active) {
+        state.inGame = active;
+        $('lobbyOverlay').classList.toggle('hidden', active);
+        $('gameHud').classList.toggle('hidden', !active);
+        $('crosshair').classList.toggle('hidden', !active);
+        if (!active) {
+          stopRespawnCountdown();
+          cancelReload();
+          cancelNetHit();
+          stopCamera();
+          state.lockedTarget = null;
+          setLockUI(null);
+          $('camBanner').classList.add('hidden');
+          state.alive = true;
+          state.hp = state.maxHp;
+          ensurePlayer(state.id, state.callsign).hp = state.maxHp;
+        }
+        updateHUD();
+        updateScoreboard();
+      }
+
+      function readCallsign() {
+        const v = ($('inputCallsign').value || '').trim().toUpperCase();
+        if (v) {
+          state.callsign = v;
+          try {
+            localStorage.setItem('ar_tac_callsign', v);
+          } catch (err) {
+            console.warn('[storage] write failed', err);
+          }
+          ensurePlayer(state.id, state.callsign);
+        }
+      }
+
+      const AudioSys = {
+        ctx: null,
+        init() {
+          try {
+            if (!this.ctx) {
+              const AC = window.AudioContext || window.webkitAudioContext;
+              if (AC) this.ctx = new AC();
+            }
+            if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+          } catch (err) {
+            console.warn('[audio]', err);
+          }
+        },
+        playShot(weaponId) {
+          if (state.muted || !this.ctx) return;
+          try {
+            const now = this.ctx.currentTime;
+            const bufLen = Math.floor(this.ctx.sampleRate * 0.11);
+            const buf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+            const data = buf.getChannelData(0);
+            for (let i = 0; i < bufLen; i++) data[i] = Math.random() * 2 - 1;
+            const src = this.ctx.createBufferSource();
+            src.buffer = buf;
+            const flt = this.ctx.createBiquadFilter();
+            flt.type = 'lowpass';
+            flt.frequency.setValueAtTime(weaponId === 'MP5' ? 2400 : 1700, now);
+            flt.frequency.exponentialRampToValueAtTime(220, now + 0.1);
+            const g = this.ctx.createGain();
+            g.gain.setValueAtTime(0.28, now);
+            g.gain.exponentialRampToValueAtTime(0.01, now + 0.11);
+            src.connect(flt).connect(g).connect(this.ctx.destination);
+            src.start(now);
+          } catch (err) {
+            console.warn('[audio]', err);
+          }
+        },
+        playHit(isHead) {
+          if (state.muted || !this.ctx) return;
+          try {
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const g = this.ctx.createGain();
+            osc.type = isHead ? 'sine' : 'square';
+            osc.frequency.setValueAtTime(isHead ? 1450 : 920, now);
+            g.gain.setValueAtTime(0.16, now);
+            g.gain.exponentialRampToValueAtTime(0.01, now + (isHead ? 0.12 : 0.05));
+            osc.connect(g).connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.13);
+          } catch (err) {
+            console.warn('[audio]', err);
+          }
+        },
+        playDamage() {
+          if (state.muted || !this.ctx) return;
+          try {
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const g = this.ctx.createGain();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(140, now);
+            osc.frequency.exponentialRampToValueAtTime(42, now + 0.16);
+            g.gain.setValueAtTime(0.3, now);
+            g.gain.exponentialRampToValueAtTime(0.01, now + 0.18);
+            osc.connect(g).connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.19);
+          } catch (err) {
+            console.warn('[audio]', err);
+          }
+        },
+        playReload() {
+          if (state.muted || !this.ctx) return;
+          try {
+            const now = this.ctx.currentTime;
+            [0, 0.24].forEach((off, i) => {
+              const osc = this.ctx.createOscillator();
+              const g = this.ctx.createGain();
+              osc.type = 'triangle';
+              osc.frequency.setValueAtTime(i === 0 ? 420 : 620, now + off);
+              g.gain.setValueAtTime(0.14, now + off);
+              g.gain.exponentialRampToValueAtTime(0.01, now + off + 0.06);
+              osc.connect(g).connect(this.ctx.destination);
+              osc.start(now + off);
+              osc.stop(now + off + 0.07);
+            });
+          } catch (err) {
+            console.warn('[audio]', err);
+          }
+        },
+        playEmpty() {
+          if (state.muted || !this.ctx) return;
+          try {
+            const now = this.ctx.currentTime;
+            const osc = this.ctx.createOscillator();
+            const g = this.ctx.createGain();
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(260, now);
+            g.gain.setValueAtTime(0.08, now);
+            g.gain.exponentialRampToValueAtTime(0.01, now + 0.03);
+            osc.connect(g).connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.04);
+          } catch (err) {
+            console.warn('[audio]', err);
+          }
+        }
+      };
+
+      const DEFAULT_SIM_REASON = 'Camera blocked or unavailable — running SIM TARGET mode. Open in Chrome/Safari over HTTPS for live AR camera.';
+      const DETECT_INTERVAL_MS = 140;
+      const DETECT_MAX_EDGE = 320;
+      const DETECTION_TTL_MS = 1000;
+      const AI_FALLBACK_DELAY_MS = 6000;
+
+      let aiModel = null;
+      let aiLoading = false;
+      let aiFallbackUsed = false;
+      let detecting = false;
+      let detectFailing = false;
+      let camGen = 0;
+      const detCanvas = document.createElement('canvas');
+      const detCtx = detCanvas.getContext('2d');
+
+      function enableSimFallback(reasonText) {
+        state.simMode = true;
+        state.detections = [];
+        $('btnToggleSim').textContent = 'SIM: ON';
+        $('camBannerText').textContent = reasonText || DEFAULT_SIM_REASON;
+        if (state.inGame) $('camBanner').classList.remove('hidden');
+        $('aiBadge').textContent = 'SIM: ACTIVE';
+      }
+
+      function stopCamera() {
+        camGen++;
+        if (video.srcObject) {
+          video.srcObject.getTracks().forEach(t => t.stop());
+          video.srcObject = null;
+        }
+        state.camActive = false;
+        state.detections = [];
+      }
+
+      async function startCamera() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          state.camActive = false;
+          enableSimFallback('Camera API unavailable — running SIM TARGET mode. Open over HTTPS for live AR.');
+          return false;
+        }
+        const gen = ++camGen;
+        try {
+          if (video.srcObject) {
+            video.srcObject.getTracks().forEach(t => t.stop());
+          }
+          const stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: false
+          });
+          if (gen !== camGen) {
+            stream.getTracks().forEach(t => t.stop());
+            return false;
+          }
+          video.setAttribute('autoplay', '');
+          video.setAttribute('playsinline', '');
+          video.setAttribute('muted', '');
+          video.muted = true;
+          video.srcObject = stream;
+          await video.play();
+          if (gen !== camGen) return false;
+          state.camActive = true;
+          state.simMode = false;
+          state.detections = [];
+          $('btnToggleSim').textContent = 'SIM: OFF';
+          $('camBanner').classList.add('hidden');
+          resizeCanvas();
+          return true;
+        } catch (err) {
+          if (gen !== camGen) return false;
+          console.warn('[camera] start failed', err);
+          state.camActive = false;
+          enableSimFallback(DEFAULT_SIM_REASON);
+          return false;
+        }
+      }
+
+      function scheduleAiFallback() {
+        if (aiFallbackUsed) return;
+        setTimeout(() => {
+          if (aiFallbackUsed || aiModel || state.simMode || !state.camActive) return;
+          if (state.detections.length > 0) return;
+          aiFallbackUsed = true;
+          enableSimFallback('AI model unavailable — running SIM TARGET mode.');
+        }, AI_FALLBACK_DELAY_MS);
+      }
+
+      async function lazyLoadAI() {
+        if (aiModel || aiLoading) return;
+        aiLoading = true;
+        $('aiBadge').textContent = 'AI: LOADING...';
+        try {
+          await loadScriptOnce('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.10.0/dist/tf.min.js');
+          await loadScriptOnce('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.2/dist/coco-ssd.min.js');
+          if (typeof cocoSsd === 'undefined') throw new Error('coco-ssd global missing after load');
+          aiModel = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
+          $('aiBadge').textContent = 'AI: ACTIVE';
+        } catch (err) {
+          console.warn('[ai] model unavailable', err);
+          $('aiBadge').textContent = state.simMode ? 'SIM: ACTIVE' : 'AI: OFFLINE';
+          scheduleAiFallback();
+        } finally {
+          aiLoading = false;
+        }
+      }
+
+      // object-fit: cover scales uniformly and crops the overflow, so detector
+      // coordinates need the same scale and centering offset to land on screen.
+      function coverFit(srcW, srcH) {
+        const scale = Math.max(canvas.width / srcW, canvas.height / srcH);
+        return {
+          scale,
+          offX: (canvas.width - srcW * scale) / 2,
+          offY: (canvas.height - srcH * scale) / 2
+        };
+      }
+
+      async function runDetector() {
+        if (detecting || !aiModel || !state.inGame || !state.camActive || state.simMode) return;
+        if (video.readyState < 2 || !video.videoWidth) return;
+        detecting = true;
+        try {
+          const vw = video.videoWidth;
+          const vh = video.videoHeight;
+          const down = Math.min(1, DETECT_MAX_EDGE / Math.max(vw, vh));
+          const dw = Math.max(1, Math.round(vw * down));
+          const dh = Math.max(1, Math.round(vh * down));
+          if (detCanvas.width !== dw) detCanvas.width = dw;
+          if (detCanvas.height !== dh) detCanvas.height = dh;
+          detCtx.drawImage(video, 0, 0, dw, dh);
+
+          const preds = await aiModel.detect(detCanvas);
+          if (!state.inGame || !state.camActive || state.simMode) return;
+
+          const { scale, offX, offY } = coverFit(vw, vh);
+          const kx = scale * vw / dw;
+          const ky = scale * vh / dh;
+          state.detections = preds
+            .filter(p => p.class === 'person' && p.score > 0.45)
+            .map(p => ({
+              bbox: [p.bbox[0] * kx + offX, p.bbox[1] * ky + offY, p.bbox[2] * kx, p.bbox[3] * ky],
+              score: p.score
+            }));
+          state.detectionsAt = performance.now();
+          detectFailing = false;
+        } catch (err) {
+          if (!detectFailing) console.warn('[ai] detect failed', err);
+          detectFailing = true;
+        } finally {
+          detecting = false;
+        }
+      }
+
+      function resizeCanvas() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+      }
+      window.addEventListener('resize', resizeCanvas);
+
+      let radarAngle = 0;
+      function drawRadarBackground() {
+        const w = canvas.width;
+        const h = canvas.height;
+        const cx = w / 2;
+        const cy = h / 2;
+        ctx.fillStyle = '#0c110b';
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.strokeStyle = 'rgba(110, 231, 183, 0.08)';
+        ctx.lineWidth = 1;
+        const step = 42;
+        ctx.beginPath();
+        for (let x = 0; x < w; x += step) { ctx.moveTo(x, 0); ctx.lineTo(x, h); }
+        for (let y = 0; y < h; y += step) { ctx.moveTo(0, y); ctx.lineTo(w, y); }
+        ctx.stroke();
+
+        const maxR = Math.min(w, h) * 0.45;
+        ctx.strokeStyle = 'rgba(110, 231, 183, 0.16)';
+        [0.33, 0.66, 1].forEach(f => {
+          ctx.beginPath();
+          ctx.arc(cx, cy, maxR * f, 0, Math.PI * 2);
+          ctx.stroke();
+        });
+
+        radarAngle += 0.015;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(radarAngle);
+        const grad = ctx.createLinearGradient(0, 0, maxR, 0);
+        grad.addColorStop(0, 'rgba(110, 231, 183, 0.22)');
+        grad.addColorStop(1, 'rgba(110, 231, 183, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, maxR, -0.25, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      let simPhase = 0;
+      function getSimDetections() {
+        simPhase += 0.022;
+        const w = canvas.width;
+        const h = canvas.height;
+        const bw = Math.min(126, w * 0.28);
+        const bh = Math.min(230, h * 0.42);
+        const x = (w / 2 - bw / 2) + Math.sin(simPhase) * (w * 0.22);
+        const y = (h / 2 - bh / 2) + Math.cos(simPhase * 0.7) * 20;
+        return [{ bbox: [x, y, bw, bh], score: 0.98, isSim: true }];
+      }
+
+      let lastLockKey = 'none';
+      function setLockUI(locked) {
+        const key = locked ? (locked.isHead ? 'head' : 'body') : 'none';
+        if (key === lastLockKey) return;
+        lastLockKey = key;
+        const ch = $('crosshair');
+        ch.classList.toggle('locked', key === 'body');
+        ch.classList.toggle('locked-head', key === 'head');
+        const lockEl = $('lockIndicator');
+        lockEl.classList.toggle('hidden', key === 'none');
+        lockEl.classList.toggle('head', key === 'head');
+        if (key !== 'none') lockEl.textContent = key === 'head' ? 'HEADSHOT LOCK' : 'TARGET LOCKED';
+      }
+
+      function renderLoop() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        if (state.inGame) {
+          if (!state.camActive) drawRadarBackground();
+
+          let boxes = [];
+          if (state.simMode) {
+            boxes = getSimDetections();
+          } else if (performance.now() - state.detectionsAt < DETECTION_TTL_MS) {
+            boxes = state.detections;
+          }
+
+          const cx = canvas.width / 2;
+          const cy = canvas.height / 2;
+          let locked = null;
+
+          boxes.forEach(det => {
+            const [x, y, bw, bh] = det.bbox;
+            const inBox = cx >= x && cx <= x + bw && cy >= y && cy <= y + bh;
+            const isHead = inBox && cy <= y + bh * 0.28;
+            if (inBox) locked = { det, isHead };
+
+            const col = isHead ? '#ef4444' : inBox ? '#f59e0b' : '#6ee7b7';
+
+            if (det.isSim) {
+              ctx.fillStyle = inBox ? 'rgba(245, 158, 11, 0.16)' : 'rgba(110, 231, 183, 0.12)';
+              ctx.fillRect(x, y, bw, bh);
+              ctx.beginPath();
+              ctx.arc(x + bw / 2, y + bh * 0.16, bw * 0.18, 0, Math.PI * 2);
+              ctx.fillStyle = isHead ? 'rgba(239, 68, 68, 0.35)' : 'rgba(110, 231, 183, 0.28)';
+              ctx.fill();
+              ctx.fillRect(x + bw * 0.22, y + bh * 0.31, bw * 0.56, bh * 0.42);
+            }
+
+            ctx.strokeStyle = col;
+            ctx.lineWidth = inBox ? 3 : 2;
+            const len = Math.min(22, bw * 0.25);
+            ctx.beginPath();
+            ctx.moveTo(x, y + len); ctx.lineTo(x, y); ctx.lineTo(x + len, y);
+            ctx.moveTo(x + bw - len, y); ctx.lineTo(x + bw, y); ctx.lineTo(x + bw, y + len);
+            ctx.moveTo(x, y + bh - len); ctx.lineTo(x, y + bh); ctx.lineTo(x + len, y + bh);
+            ctx.moveTo(x + bw - len, y + bh); ctx.lineTo(x + bw, y + bh); ctx.lineTo(x + bw, y + bh - len);
+            ctx.stroke();
+
+            ctx.strokeStyle = 'rgba(239, 68, 68, 0.4)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(x + 6, y + bh * 0.28);
+            ctx.lineTo(x + bw - 6, y + bh * 0.28);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.fillStyle = col;
+            ctx.font = 'bold 11px ui-monospace, monospace';
+            ctx.fillText(det.isSim ? 'SIM TARGET' : `HOSTILE ${Math.round(det.score * 100)}%`, x + 4, Math.max(14, y - 6));
+          });
+
+          state.lockedTarget = locked;
+          setLockUI(locked);
+        }
+
+        requestAnimationFrame(renderLoop);
+      }
+
+      function updateHUD() {
+        const w = WEAPONS[state.weaponIdx];
+        const a = state.ammo[state.weaponIdx];
+        $('hudCallsign').textContent = state.callsign;
+        $('btnSwitchWeapon').textContent = `[ ${w.label} ]`;
+        $('ammoMag').textContent = a.mag;
+        $('ammoReserve').textContent = a.reserve;
+        $('hpValue').textContent = Math.max(0, state.hp);
+        const bar = $('hpBar');
+        bar.style.width = `${Math.max(0, (state.hp / state.maxHp) * 100)}%`;
+        bar.style.background = state.hp > 50 ? '#34d399' : state.hp > 25 ? '#f59e0b' : '#ef4444';
+      }
+
+      function updateScoreboard() {
+        const tbody = $('scoreboardBody');
+        const rows = Object.entries(state.players).sort((a, b) => b[1].kills - a[1].kills);
+        tbody.innerHTML = rows.map(([id, p], idx) => {
+          const kd = p.deaths === 0 ? p.kills.toFixed(1) : (p.kills / p.deaths).toFixed(2);
+          const me = id === state.id;
+          return `<tr style="color:${me ? '#6ee7b7' : '#e5e7eb'}; font-weight:${me ? '700' : '400'};">
+            <td>${idx + 1}</td>
+            <td>${escHtml(p.callsign)}${me ? ' (YOU)' : ''}</td>
+            <td style="text-align:center;">${escHtml(p.kills)}</td>
+            <td style="text-align:center;">${escHtml(p.deaths)}</td>
+            <td style="text-align:center;">${escHtml(kd)}</td>
+            <td style="text-align:right;">${escHtml(p.hp > 0 ? p.hp : 'KIA')}</td>
+          </tr>`;
+        }).join('');
+      }
+
+      const DUMMY_REGEN_MS = 3000;
+      const HIT_SEND_GAP_MS = 140;
+      const HIT_RATE_LIMIT = 8;
+      const hitLog = Object.create(null);
+      let dummyRegenTimer = null;
+      let lastHitSent = 0;
+      let hitBatch = null;
+      let hitFlushTimer = null;
+      let reloadTimer = null;
+      let reloadBarTimer = null;
+      let respawnIv = null;
+
+      function addDummy() {
+        const d = ensurePlayer(DUMMY_ID, 'DUMMY');
+        d.hp = 100;
+        return d;
+      }
+
+      function removeDummy() {
+        clearTimeout(dummyRegenTimer);
+        dummyRegenTimer = null;
+        delete state.players[DUMMY_ID];
+      }
+
+      function damageDummy(dmg, isHead) {
+        const d = state.players[DUMMY_ID] || addDummy();
+        clearTimeout(dummyRegenTimer);
+        d.hp = Math.max(0, d.hp - dmg);
+        if (d.hp <= 0) {
+          ensurePlayer(state.id, state.callsign).kills++;
+          d.deaths++;
+          d.hp = 100;
+          addKillfeed(`[${state.callsign}] eliminated [${d.callsign}]${isHead ? ' (HEADSHOT)' : ''}`, '#f87171');
+        } else {
+          dummyRegenTimer = setTimeout(() => {
+            d.hp = 100;
+            updateScoreboard();
+          }, DUMMY_REGEN_MS);
+        }
+        updateScoreboard();
+      }
+
+      function flushNetHit() {
+        hitFlushTimer = null;
+        if (!hitBatch) return;
+        const b = hitBatch;
+        hitBatch = null;
+        lastHitSent = performance.now();
+        const peerIds = Object.keys(state.players).filter(id => id !== state.id && id !== DUMMY_ID);
+        sendNet({
+          type: 'HIT_EVENT',
+          targetId: peerIds.length > 0 ? peerIds[0] : 'ALL',
+          attackerId: state.id,
+          attackerName: state.callsign,
+          weapon: b.weapon,
+          isHeadshot: b.isHead,
+          damage: Math.min(100, b.damage),
+          timestamp: Date.now()
+        });
+      }
+
+      // Hits closer together than HIT_SEND_GAP_MS are merged into one event so
+      // fast weapons keep their damage while staying under the receiver's rate limit.
+      function queueNetHit(weapon, damage, isHead) {
+        if (!hitBatch) hitBatch = { weapon, damage: 0, isHead: false };
+        hitBatch.damage += damage;
+        hitBatch.isHead = hitBatch.isHead || isHead;
+        if (hitFlushTimer) return;
+        const wait = Math.max(0, HIT_SEND_GAP_MS - (performance.now() - lastHitSent));
+        hitFlushTimer = setTimeout(flushNetHit, wait);
+      }
+
+      function cancelNetHit() {
+        clearTimeout(hitFlushTimer);
+        hitFlushTimer = null;
+        hitBatch = null;
+      }
+
+      function hitRateOk(senderId) {
+        const now = performance.now();
+        const log = hitLog[senderId] || (hitLog[senderId] = []);
+        while (log.length > 0 && now - log[0] > 1000) log.shift();
+        if (log.length >= HIT_RATE_LIMIT) return false;
+        log.push(now);
+        return true;
+      }
+
+      function triggerFire() {
+        AudioSys.init();
+        if (!state.inGame || !state.alive || state.reloading) return;
+        const now = performance.now();
+        const w = WEAPONS[state.weaponIdx];
+        const a = state.ammo[state.weaponIdx];
+        if (now - state.lastFire < w.fireRate) return;
+        if (a.mag <= 0) {
+          AudioSys.playEmpty();
+          return;
+        }
+
+        state.lastFire = now;
+        a.mag--;
+        updateHUD();
+
+        AudioSys.playShot(w.id);
+        $('muzzleFlash').style.opacity = '1';
+        setTimeout(() => { $('muzzleFlash').style.opacity = '0'; }, 60);
+        $('crosshair').classList.add('firing');
+        setTimeout(() => { $('crosshair').classList.remove('firing'); }, 80);
+        document.body.classList.remove('shake');
+        void document.body.offsetWidth;
+        document.body.classList.add('shake');
+
+        if (!state.lockedTarget) return;
+        if (state.mode === 'lan' && !state.connected) {
+          addKillfeed('LINK LOST — HIT NOT SENT', '#f87171');
+          return;
+        }
+
+        const isHead = state.lockedTarget.isHead;
+        const dmg = Math.round(w.dmg * (isHead ? w.headMult : 1));
+        AudioSys.playHit(isHead);
+
+        const hm = $('hitmarker');
+        hm.classList.toggle('headshot', isHead);
+        hm.classList.add('active');
+        setTimeout(() => hm.classList.remove('active'), 110);
+
+        const color = isHead ? '#f87171' : '#fcd34d';
+        if (state.mode === 'lan') {
+          queueNetHit(w.label, dmg, isHead);
+          addKillfeed(`[${state.callsign}] HIT -${dmg}${isHead ? ' (HEADSHOT)' : ''}`, color);
+        } else {
+          addKillfeed(`[${state.callsign}] ${isHead ? 'HEADSHOT' : 'HIT'} DUMMY -${dmg}`, color);
+          damageDummy(dmg, isHead);
+        }
+      }
+
+      function cancelReload() {
+        clearTimeout(reloadTimer);
+        clearTimeout(reloadBarTimer);
+        reloadTimer = null;
+        reloadBarTimer = null;
+        state.reloading = false;
+        $('reloadWrap').classList.add('hidden');
+        const bar = $('reloadBar');
+        bar.style.transition = 'none';
+        bar.style.width = '0%';
+      }
+
+      function triggerReload() {
+        AudioSys.init();
+        const w = WEAPONS[state.weaponIdx];
+        const a = state.ammo[state.weaponIdx];
+        if (state.reloading || a.mag === w.mag || a.reserve <= 0) return;
+
+        state.reloading = true;
+        AudioSys.playReload();
+        const bar = $('reloadBar');
+        $('reloadWrap').classList.remove('hidden');
+        bar.style.transition = `width ${w.reloadMs}ms linear`;
+        bar.style.width = '0%';
+        reloadBarTimer = setTimeout(() => { bar.style.width = '100%'; }, 20);
+
+        reloadTimer = setTimeout(() => {
+          const take = Math.min(w.mag - a.mag, a.reserve);
+          a.mag += take;
+          a.reserve -= take;
+          cancelReload();
+          updateHUD();
+        }, w.reloadMs);
+      }
+
+      function stopRespawnCountdown() {
+        clearInterval(respawnIv);
+        respawnIv = null;
+        $('respawnOverlay').classList.add('hidden');
+      }
+
+      function applyDamage(amount, attackerName = 'HOSTILE', isHead = false) {
+        if (!state.alive) return;
+        state.hp = Math.max(0, state.hp - amount);
+        const me = ensurePlayer(state.id, state.callsign);
+        me.hp = state.hp;
+        AudioSys.playDamage();
+        $('damageVignette').style.opacity = '1';
+        setTimeout(() => { $('damageVignette').style.opacity = '0'; }, 220);
+        document.body.classList.remove('shake');
+        void document.body.offsetWidth;
+        document.body.classList.add('shake');
+        updateHUD();
+
+        if (state.hp <= 0) {
+          state.alive = false;
+          me.deaths++;
+          cancelReload();
+          updateScoreboard();
+          addKillfeed(`[${attackerName}] eliminated [${state.callsign}]${isHead ? ' (HS)' : ''}`, '#f87171');
+          sendNet({ type: 'KILL', killer: attackerName, victim: state.callsign, isHead });
+
+          $('killedByText').textContent = `ELIMINATED BY ${attackerName}${isHead ? ' (HEADSHOT)' : ''}`;
+          $('respawnOverlay').classList.remove('hidden');
+          let t = 5;
+          $('respawnTimer').textContent = t;
+          clearInterval(respawnIv);
+          respawnIv = setInterval(() => {
+            t--;
+            $('respawnTimer').textContent = t;
+            if (t <= 0) {
+              stopRespawnCountdown();
+              state.hp = state.maxHp;
+              state.alive = true;
+              state.ammo = WEAPONS.map(wp => ({ mag: wp.mag, reserve: wp.reserve }));
+              const self = ensurePlayer(state.id, state.callsign);
+              self.hp = state.maxHp;
+              updateHUD();
+              sendNet({ type: 'SYNC_PLAYER', id: state.id, player: self });
+            }
+          }, 1000);
+        }
+
+        sendNet({ type: 'SYNC_PLAYER', id: state.id, player: me });
+      }
+
+      function resetMatchLocal() {
+        Object.values(state.players).forEach(p => { p.kills = 0; p.deaths = 0; p.hp = 100; });
+        stopRespawnCountdown();
+        state.alive = true;
+        state.hp = state.maxHp;
+        state.matchSeconds = 600;
+        updateHUD();
+        updateScoreboard();
+        addKillfeed('MATCH RESET', '#fcd34d');
+      }
+
+      let pc = null;
+      let dc = null;
+
+      function createPeer() {
+        if (typeof RTCPeerConnection === 'undefined') {
+          toast('WebRTC not supported in this browser.');
+          return null;
+        }
+        if (pc) {
+          pc.onconnectionstatechange = null;
+          pc.close();
+        }
+        try {
+          const peer = new RTCPeerConnection({ iceServers: [] });
+          pc = peer;
+          peer.onconnectionstatechange = () => {
+            if (peer.connectionState === 'connected') {
+              state.connected = true;
+              state.mode = 'lan';
+              removeDummy();
+              $('netBadge').textContent = 'LAN: CONNECTED';
+              $('netBadge').style.color = '#6ee7b7';
+              setInGameUI(true);
+              startCamera().finally(lazyLoadAI);
+              sendNet({ type: 'JOIN', id: state.id, callsign: state.callsign });
+              addKillfeed('P2P LINK ESTABLISHED', '#34d399');
+            } else if (peer.connectionState === 'disconnected' || peer.connectionState === 'failed') {
+              state.connected = false;
+              $('netBadge').textContent = 'LAN: LOST';
+              $('netBadge').style.color = '#f87171';
+            }
+          };
+          peer.ondatachannel = e => {
+            dc = e.channel;
+            wireDataChannel(dc);
+          };
+          return peer;
+        } catch (err) {
+          console.warn('[net] peer init failed', err);
+          toast('WebRTC init failed.');
+          return null;
+        }
+      }
+
+      function leaveNetwork() {
+        cancelNetHit();
+        removeDummy();
+        if (dc) {
+          dc.onopen = null;
+          dc.onmessage = null;
+          dc.close();
+          dc = null;
+        }
+        if (pc) {
+          pc.onconnectionstatechange = null;
+          pc.ondatachannel = null;
+          pc.close();
+          pc = null;
+        }
+        state.connected = false;
+        state.mode = 'solo';
+        Object.keys(state.players).forEach(id => { if (id !== state.id) delete state.players[id]; });
+        Object.keys(hitLog).forEach(id => { delete hitLog[id]; });
+        ['txtHostOffer', 'txtHostAnswerInput', 'txtJoinOfferInput', 'txtJoinAnswer'].forEach(id => { $(id).value = ''; });
+        $('hostOfferWrap').classList.add('hidden');
+        $('joinAnswerWrap').classList.add('hidden');
+      }
+
+      function wireDataChannel(channel) {
+        channel.onopen = () => {
+          state.connected = true;
+          sendNet({ type: 'JOIN', id: state.id, callsign: state.callsign });
+        };
+        channel.onmessage = e => {
+          if (typeof e.data !== 'string' || e.data.length > 4096) return;
+          try {
+            handleNet(JSON.parse(e.data));
+          } catch (err) {
+            console.warn('[net] bad message', err);
+          }
+        };
+      }
+
+      function sendNet(obj) {
+        if (!dc || dc.readyState !== 'open') return;
+        try {
+          dc.send(JSON.stringify(obj));
+        } catch (err) {
+          console.warn('[net] send failed', err);
+        }
+      }
+
+      function handleNet(msg) {
+        if (!msg || typeof msg !== 'object') return;
+
+        if (msg.type === 'JOIN') {
+          if (msg.id === state.id || msg.id === DUMMY_ID) return;
+          const p = ensurePlayer(msg.id, msg.callsign);
+          if (!p) return;
+          updateScoreboard();
+          addKillfeed(`${p.callsign} JOINED SECTOR`, '#6ee7b7');
+        } else if (msg.type === 'HIT_EVENT' || msg.type === 'HIT') {
+          const attackerId = msg.attackerId;
+          if (typeof attackerId !== 'string' || attackerId === state.id || attackerId === DUMMY_ID) return;
+          const attacker = state.players[attackerId];
+          if (!attacker) return;
+          if (!hitRateOk(attackerId)) return;
+          if (typeof msg.damage !== 'number' || !Number.isFinite(msg.damage)) return;
+          const dmg = Math.min(100, Math.max(0, msg.damage));
+          if (dmg === 0) return;
+          if (!msg.targetId || msg.targetId === state.id || msg.targetId === 'ALL') {
+            applyDamage(dmg, attacker.callsign, Boolean(msg.isHeadshot));
+          }
+        } else if (msg.type === 'KILL') {
+          const killer = cleanName(msg.killer);
+          const victim = cleanName(msg.victim);
+          if (killer === state.callsign) {
+            const me = ensurePlayer(state.id, state.callsign);
+            me.kills++;
+            sendNet({ type: 'SYNC_PLAYER', id: state.id, player: me });
+          }
+          addKillfeed(`[${killer}] eliminated [${victim}]${msg.isHead ? ' (HS)' : ''}`, '#fcd34d');
+          updateScoreboard();
+        } else if (msg.type === 'SYNC_PLAYER') {
+          if (msg.id === state.id || msg.id === DUMMY_ID) return;
+          if (!msg.player || typeof msg.player !== 'object') return;
+          const p = ensurePlayer(msg.id, msg.player.callsign);
+          if (!p) return;
+          p.kills = clampNum(msg.player.kills, 0, 9999, 0);
+          p.deaths = clampNum(msg.player.deaths, 0, 9999, 0);
+          p.hp = clampNum(msg.player.hp, 0, 100, 100);
+          updateScoreboard();
+        } else if (msg.type === 'RESET') {
+          resetMatchLocal();
+        }
+      }
+
+      const encodeSDP = desc => btoa(unescape(encodeURIComponent(JSON.stringify(desc))));
+      const decodeSDP = str => JSON.parse(decodeURIComponent(escape(atob(str.trim()))));
+
+      function waitIce(peer) {
+        return new Promise(res => {
+          if (!peer || peer.iceGatheringState === 'complete') return res();
+          const t = setTimeout(res, 800);
+          peer.addEventListener('icegatheringstatechange', () => {
+            if (peer.iceGatheringState === 'complete') { clearTimeout(t); res(); }
+          });
+        });
+      }
+
+      let scanStream = null;
+      let scanActive = false;
+      async function startQRScan(targetInputId) {
+        $('qrScannerBox').classList.remove('hidden');
+        scanActive = true;
+        try {
+          await loadScriptOnce('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js');
+        } catch (err) {
+          console.warn('[qr] scanner script failed', err);
+          stopQRScan();
+          toast('QR scanner failed to load');
+          return;
+        }
+        if (!scanActive) return;
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+          if (!scanActive) {
+            stream.getTracks().forEach(t => t.stop());
+            return;
+          }
+          scanStream = stream;
+          const v = $('qrScanVideo');
+          v.srcObject = scanStream;
+          await v.play();
+          const c = document.createElement('canvas');
+          const cctx = c.getContext('2d');
+          const tick = () => {
+            if (!scanActive) return;
+            if (v.readyState === v.HAVE_ENOUGH_DATA && typeof jsQR !== 'undefined') {
+              c.width = v.videoWidth;
+              c.height = v.videoHeight;
+              cctx.drawImage(v, 0, 0, c.width, c.height);
+              const img = cctx.getImageData(0, 0, c.width, c.height);
+              const code = jsQR(img.data, img.width, img.height);
+              if (code && code.data) {
+                $(targetInputId).value = code.data;
+                stopQRScan();
+                toast('QR Code Scanned!');
+                return;
+              }
+            }
+            requestAnimationFrame(tick);
+          };
+          tick();
+        } catch (err) {
+          console.warn('[qr] camera failed', err);
+          stopQRScan();
+          toast('Camera unavailable for QR scan — paste code manually.');
+        }
+      }
+      function stopQRScan() {
+        scanActive = false;
+        if (scanStream) scanStream.getTracks().forEach(t => t.stop());
+        scanStream = null;
+        $('qrScannerBox').classList.add('hidden');
+      }
+
+      function copyBox(id) {
+        const el = $(id);
+        el.focus();
+        el.select();
+        el.setSelectionRange(0, el.value.length);
+        let ok = false;
+        try {
+          ok = document.execCommand('copy');
+        } catch (err) {
+          console.warn('[copy] failed', err);
+        }
+        toast(ok ? 'Code copied to clipboard!' : 'Select & copy the text manually.');
+      }
+
+      const tabs = ['Solo', 'Host', 'Join'];
+      tabs.forEach(t => {
+        $('tab' + t).addEventListener('click', () => {
+          tabs.forEach(other => {
+            const on = other === t;
+            $('panel' + other).classList.toggle('hidden', !on);
+            $('tab' + other).classList.toggle('active', on);
+          });
+        });
+      });
+
+      $('btnDeploy').addEventListener('click', () => {
+        AudioSys.init();
+        enableCompass();
+        readCallsign();
+        leaveNetwork();
+        addDummy();
+        $('netBadge').textContent = 'SOLO RANGE';
+        $('netBadge').style.color = '#fcd34d';
+        setInGameUI(true);
+        startCamera().finally(lazyLoadAI);
+      });
+
+      $('btnHost').addEventListener('click', async () => {
+        AudioSys.init();
+        enableCompass();
+        readCallsign();
+        startCamera();
+        const peer = createPeer();
+        if (!peer) return;
+        try {
+          dc = peer.createDataChannel('tactical-ops');
+          wireDataChannel(dc);
+          const offer = await peer.createOffer();
+          await peer.setLocalDescription(offer);
+          toast('Gathering ICE candidates...');
+          await waitIce(peer);
+          $('txtHostOffer').value = encodeSDP(peer.localDescription);
+          $('hostOfferWrap').classList.remove('hidden');
+          toast('Offer ready! Copy the code to the other device.');
+        } catch (err) {
+          console.warn('[net] host offer failed', err);
+          toast('Failed to generate host offer.');
+        }
+      });
+
+      $('btnHostConnect').addEventListener('click', async () => {
+        try {
+          if (!pc) return toast('Generate Host Offer first.');
+          const desc = decodeSDP($('txtHostAnswerInput').value);
+          await pc.setRemoteDescription(new RTCSessionDescription(desc));
+          toast('Connecting P2P...');
+        } catch (err) {
+          console.warn('[net] answer rejected', err);
+          toast('Invalid Answer Code.');
+        }
+      });
+
+      $('btnJoin').addEventListener('click', async () => {
+        AudioSys.init();
+        enableCompass();
+        readCallsign();
+        startCamera();
+        try {
+          const desc = decodeSDP($('txtJoinOfferInput').value);
+          const peer = createPeer();
+          if (!peer) return;
+          await peer.setRemoteDescription(new RTCSessionDescription(desc));
+          const ans = await peer.createAnswer();
+          await peer.setLocalDescription(ans);
+          toast('Generating Answer...');
+          await waitIce(peer);
+          $('txtJoinAnswer').value = encodeSDP(peer.localDescription);
+          $('joinAnswerWrap').classList.remove('hidden');
+          toast('Answer ready! Copy it and paste on the Host.');
+        } catch (err) {
+          console.warn('[net] join failed', err);
+          toast('Invalid Offer Code.');
+        }
+      });
+
+      $('btnCopyOffer').addEventListener('click', () => copyBox('txtHostOffer'));
+      $('btnCopyAnswer').addEventListener('click', () => copyBox('txtJoinAnswer'));
+      $('btnScanOfferQR').addEventListener('click', () => startQRScan('txtJoinOfferInput'));
+      $('btnScanAnswerQR').addEventListener('click', () => startQRScan('txtHostAnswerInput'));
+      $('btnCancelScan').addEventListener('click', stopQRScan);
+
+      $('btnFire').addEventListener('click', triggerFire);
+      $('btnReload').addEventListener('click', triggerReload);
+      $('btnSwitchWeapon').addEventListener('click', () => {
+        AudioSys.init();
+        cancelReload();
+        state.weaponIdx = (state.weaponIdx + 1) % WEAPONS.length;
+        updateHUD();
+      });
+      $('btnToggleSim').addEventListener('click', () => {
+        state.simMode = !state.simMode;
+        $('btnToggleSim').textContent = state.simMode ? 'SIM: ON' : 'SIM: OFF';
+        addKillfeed(state.simMode ? 'SIM TARGET ENABLED' : 'SIM TARGET DISABLED', '#fcd34d');
+      });
+      $('btnRetryCamera').addEventListener('click', () => {
+        AudioSys.init();
+        startCamera().finally(lazyLoadAI);
+      });
+      $('btnMute').addEventListener('click', () => {
+        state.muted = !state.muted;
+        $('btnMute').textContent = state.muted ? 'SFX: OFF' : 'SFX: ON';
+      });
+      $('btnScoreboard').addEventListener('click', () => {
+        updateScoreboard();
+        $('scoreboardModal').classList.remove('hidden');
+      });
+      $('btnCloseScoreboard').addEventListener('click', () => {
+        $('scoreboardModal').classList.add('hidden');
+      });
+      $('btnResetMatch').addEventListener('click', () => {
+        resetMatchLocal();
+        sendNet({ type: 'RESET' });
+      });
+      $('btnExitLobby').addEventListener('click', () => {
+        leaveNetwork();
+        setInGameUI(false);
+      });
+
+      setInterval(() => {
+        if (!state.inGame) return;
+        if (state.matchSeconds > 0) state.matchSeconds--;
+        const m = String(Math.floor(state.matchSeconds / 60)).padStart(2, '0');
+        const s = String(state.matchSeconds % 60).padStart(2, '0');
+        $('matchTimer').textContent = `${m}:${s}`;
+      }, 1000);
+
+      let compassStarted = false;
+      function onOrientation(e) {
+        let deg = null;
+        if (typeof e.webkitCompassHeading === 'number') deg = e.webkitCompassHeading;
+        else if (typeof e.alpha === 'number') deg = e.alpha;
+        if (deg === null) return;
+        deg = ((Math.round(deg) % 360) + 360) % 360;
+        const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+        const label = `${dirs[Math.round(deg / 45) % 8]} · ${String(deg).padStart(3, '0')}°`;
+        const el = $('compassStrip');
+        if (el.textContent !== label) el.textContent = label;
+      }
+
+      function enableCompass() {
+        if (compassStarted) return;
+        compassStarted = true;
+        const DOE = window.DeviceOrientationEvent;
+        if (DOE && typeof DOE.requestPermission === 'function') {
+          DOE.requestPermission().then(result => {
+            if (result === 'granted') {
+              window.addEventListener('deviceorientation', onOrientation);
+            } else {
+              console.warn('[compass] permission', result);
+            }
+          }).catch(err => {
+            console.warn('[compass] permission request failed', err);
+            compassStarted = false;
+          });
+        } else {
+          window.addEventListener('deviceorientation', onOrientation);
+        }
+      }
+
+      resizeCanvas();
+      updateHUD();
+      updateScoreboard();
+      setInGameUI(false);
+      setInterval(runDetector, DETECT_INTERVAL_MS);
+      requestAnimationFrame(renderLoop);
+    })();
+  </script>
+</body>
+</html>
