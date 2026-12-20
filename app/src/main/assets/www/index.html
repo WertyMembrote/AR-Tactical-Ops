@@ -377,6 +377,24 @@
       padding: 6px 4px;
       border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     }
+
+    /* ===== TARGET SCAN OVERLAY ===== */
+    #scanOverlay {
+      position: fixed; inset: 0; z-index: 120; pointer-events: none;
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding: max(12px, env(safe-area-inset-top)) 12px max(14px, env(safe-area-inset-bottom));
+      background: linear-gradient(180deg, rgba(0,0,0,.6) 0%, rgba(0,0,0,0) 24%, rgba(0,0,0,0) 68%, rgba(0,0,0,.7) 100%);
+    }
+    #scanOverlay .pe { pointer-events: auto; }
+    #scanGuide {
+      position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: min(46vw, 260px); height: min(64vh, 520px);
+      border: 2px dashed rgba(110, 231, 183, 0.75); border-radius: 18px;
+    }
+    #scanGuide .g-head { position:absolute; top:3%; left:50%; width:30%; aspect-ratio:1; transform:translateX(-50%); border:2px dashed rgba(110,231,183,.55); border-radius:50%; }
+    #scanGuide .g-band { position:absolute; left:8%; right:8%; border-top:1px dashed rgba(110,231,183,.35); font-size:9px; color:rgba(110,231,183,.7); padding-top:2px; }
+    #scanBar { height: 8px; background: rgba(0,0,0,.7); border: 1px solid rgba(110,231,183,.4); border-radius: 4px; overflow: hidden; }
+    #scanBarFill { height: 100%; width: 0%; background: #34d399; transition: width .15s linear; }
   </style>
 </head>
 <body>
@@ -459,7 +477,10 @@
             <div id="hpBar" style="height:100%; width:100%; background:#34d399; transition:width 0.18s ease;"></div>
           </div>
         </div>
-        <button id="btnToggleSim" class="btn-tac btn-amber mono">SIM: OFF</button>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+          <button id="btnToggleSim" class="btn-tac btn-amber mono">SIM: OFF</button>
+          <button id="btnRescan" class="btn-tac mono">SCAN</button>
+        </div>
       </div>
 
       <!-- Right: Weapon, Ammo, Reload & Fire -->
@@ -511,6 +532,27 @@
     </div>
   </div>
 
+  <!-- TARGET SCAN OVERLAY -->
+  <div id="scanOverlay" class="hidden">
+    <div class="tac-panel mono" style="padding:8px 10px; text-align:center;">
+      <div style="font-size:11px; color:#6ee7b7; letter-spacing:.14em;">TARGET SCAN</div>
+      <div id="scanMsg" style="font-size:12px; color:#fff; margin-top:3px; min-height:16px;">STARTING CAMERA…</div>
+    </div>
+    <div id="scanGuide">
+      <div class="g-head"></div>
+      <div class="g-band mono" style="top:22%;">TORSO</div>
+      <div class="g-band mono" style="top:57%;">LEGS</div>
+    </div>
+    <div style="display:flex; flex-direction:column; gap:8px;">
+      <div class="mono" style="font-size:10px; color:#d1d5db; text-align:center;">Target 2–4 m away · full body in guide · only one person · turn around slowly halfway</div>
+      <div id="scanBar"><div id="scanBarFill"></div></div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;" class="pe">
+        <button id="btnScanCancel" class="btn-tac btn-red">CANCEL</button>
+        <button id="btnScanSkip" class="btn-tac btn-amber hidden">SKIP (OPEN MODE)</button>
+      </div>
+    </div>
+  </div>
+
   <!-- LOBBY OVERLAY (VISIBLE IMMEDIATELY ON LOAD, z-index: 100) -->
   <div id="lobbyOverlay">
     <div class="lobby-card">
@@ -522,6 +564,15 @@
       <label class="mono" style="display:block; font-size:10px; color:#9ca3af; margin-bottom:4px;">OPERATOR CALLSIGN</label>
       <input id="inputCallsign" class="lobby-input mono" type="text" maxlength="12" value="ALPHA-1" />
 
+      <div class="tac-panel" style="padding:8px; margin:10px 0 2px;">
+        <div class="mono" style="font-size:10px; color:#9ca3af;">TARGET ID SCAN</div>
+        <div id="scanStatus" class="mono" style="font-size:11px; color:#fcd34d; margin:4px 0 7px; line-height:1.35;">NO TARGET SCANNED — OPEN MODE</div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
+          <button id="btnStartScan" class="btn-tac btn-primary" style="padding:8px;">SCAN TARGET</button>
+          <button id="btnClearScan" class="btn-tac btn-red" style="padding:8px;">CLEAR</button>
+        </div>
+      </div>
+
       <div class="lobby-tabs">
         <button id="tabSolo" class="tab-btn active">SOLO RANGE</button>
         <button id="tabHost" class="tab-btn">HOST LAN</button>
@@ -531,7 +582,7 @@
       <!-- SOLO PANEL -->
       <div id="panelSolo">
         <p style="font-size:12px; color:#d1d5db; line-height:1.45; margin:0 0 12px;">
-          Deploy immediately on one device. Uses rear camera + TensorFlow.js AI person detection. If the camera is blocked or unavailable, <strong style="color:#fcd34d;">SIM TARGET</strong> mode activates automatically on a radar grid.
+          Deploy immediately on one device. Scan your target first (full body, rear camera) and the AI will lock onto <strong style="color:#6ee7b7;">only that person</strong>. Skip the scan for open mode, which ignores distant bystanders. If the camera is blocked or unavailable, <strong style="color:#fcd34d;">SIM TARGET</strong> mode activates automatically on a radar grid.
         </p>
         <button id="btnDeploy" class="btn-tac btn-primary">DEPLOY TO RANGE</button>
       </div>
@@ -832,10 +883,190 @@
       };
 
       const DEFAULT_SIM_REASON = 'Camera blocked or unavailable — running SIM TARGET mode. Open in Chrome/Safari over HTTPS for live AR camera.';
-      const DETECT_INTERVAL_MS = 140;
-      const DETECT_MAX_EDGE = 320;
-      const DETECTION_TTL_MS = 1000;
       const AI_FALLBACK_DELAY_MS = 6000;
+
+      /* PURE-START — appearance signature, matching and tracking (no DOM access) */
+      const SIG_W = 40, SIG_H = 80, HUE_BINS = 18, BINS = HUE_BINS + 4;
+      // Body bands as a fraction of the person box: upper torso, lower torso, legs.
+      const REGIONS = [
+        { y0: 0.22, y1: 0.38, w: 0.30 },
+        { y0: 0.38, y1: 0.54, w: 0.30 },
+        { y0: 0.57, y1: 0.90, w: 0.40 }
+      ];
+      const CLIP_WEIGHTS = [0.5, 0.5, 0];      // body cut off by the frame edge: ignore legs
+      const PERSON_MIN_SCORE = 0.5;            // coco-ssd already applies 0.5 internally
+      const MIN_H_ID = 0.12;                   // min box height / frame height when ID-locked
+      const MIN_H_OPEN = 0.22;                 // stricter size gate in open mode (ignores bystanders)
+      const OPEN_MIN_HITS = 3;
+      const TRACK_TTL_MS = 500;
+      const PREDICT_MAX_MS = 220;
+      const THR_MIN = 0.70, THR_MAX = 0.82;    // match-threshold clamp; raise to be stricter
+
+      function rgbToHsv(r, g, b) {
+        r /= 255; g /= 255; b /= 255;
+        const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+        let h = 0;
+        if (d > 0) {
+          if (mx === r) h = ((g - b) / d) % 6;
+          else if (mx === g) h = (b - r) / d + 2;
+          else h = (r - g) / d + 4;
+          h *= 60;
+          if (h < 0) h += 360;
+        }
+        return [h, mx === 0 ? 0 : d / mx, mx];
+      }
+
+      // 22 bins per band: 18 soft hue bins (20 deg each) + black / dark-grey / light-grey / white.
+      function describePixels(data, w, h) {
+        const desc = new Float32Array(REGIONS.length * BINS);
+        const xa = Math.floor(w * 0.2), xb = Math.ceil(w * 0.8);
+        REGIONS.forEach((reg, ri) => {
+          const ya = Math.floor(h * reg.y0), yb = Math.ceil(h * reg.y1);
+          const base = ri * BINS;
+          let total = 0;
+          for (let y = ya; y < yb; y++) {
+            for (let x = xa; x < xb; x++) {
+              const i = (y * w + x) * 4;
+              const hsv = rgbToHsv(data[i], data[i + 1], data[i + 2]);
+              const hh = hsv[0], sat = hsv[1], val = hsv[2];
+              if (val < 0.22) desc[base + HUE_BINS] += 1;
+              else if (sat < 0.28) desc[base + HUE_BINS + (val < 0.5 ? 1 : val < 0.78 ? 2 : 3)] += 1;
+              else {
+                const pos = hh / (360 / HUE_BINS), fl = Math.floor(pos);
+                const b0 = fl % HUE_BINS, b1 = (b0 + 1) % HUE_BINS, f = pos - fl;
+                desc[base + b0] += 1 - f;
+                desc[base + b1] += f;
+              }
+              total++;
+            }
+          }
+          if (total > 0) for (let k = 0; k < BINS; k++) desc[base + k] /= total;
+        });
+        return desc;
+      }
+
+      // Bhattacharyya coefficient per band, weighted. 1 = identical colours.
+      function similarity(a, b, weights) {
+        let sum = 0, wsum = 0;
+        for (let r = 0; r < REGIONS.length; r++) {
+          const wt = weights ? weights[r] : REGIONS[r].w;
+          if (!wt) continue;
+          let bc = 0;
+          for (let k = 0; k < BINS; k++) bc += Math.sqrt(a[r * BINS + k] * b[r * BINS + k]);
+          sum += bc * wt;
+          wsum += wt;
+        }
+        return wsum ? sum / wsum : 0;
+      }
+
+      function averageDescs(list) {
+        const out = new Float32Array(list[0].length);
+        list.forEach(d => { for (let i = 0; i < out.length; i++) out[i] += d[i]; });
+        for (let i = 0; i < out.length; i++) out[i] /= list.length;
+        return out;
+      }
+
+      // Samples are in capture order, so the 3 groups roughly equal front / side / back views.
+      function buildTemplate(samples) {
+        const groups = 3;
+        const per = Math.max(1, Math.floor(samples.length / groups));
+        const ex = [];
+        for (let g = 0; g < groups; g++) {
+          const slice = samples.slice(g * per, g === groups - 1 ? samples.length : (g + 1) * per);
+          if (slice.length) ex.push({ desc: averageDescs(slice), slice });
+        }
+        const sims = [];
+        ex.forEach(e => e.slice.forEach(d => sims.push(similarity(d, e.desc))));
+        const mean = sims.reduce((a, b) => a + b, 0) / sims.length;
+        const std = Math.sqrt(sims.reduce((a, b) => a + (b - mean) * (b - mean), 0) / sims.length);
+        const threshold = Math.min(THR_MAX, Math.max(THR_MIN, mean - 3 * std - 0.07));
+        return { exemplars: ex.map(e => e.desc), threshold, mean, std };
+      }
+
+      function matchScore(desc, targets, weights) {
+        let best = { score: 0, margin: -1 };
+        targets.forEach(t => {
+          let sc = 0;
+          t.exemplars.forEach(e => { sc = Math.max(sc, similarity(desc, e, weights)); });
+          const margin = sc - t.threshold;
+          if (best.margin === -1 || margin > best.margin) best = { score: sc, margin };
+        });
+        return best;
+      }
+
+      function iou(a, b) {
+        const x1 = Math.max(a.x, b.x), y1 = Math.max(a.y, b.y);
+        const x2 = Math.min(a.x + a.w, b.x + b.w), y2 = Math.min(a.y + a.h, b.y + b.h);
+        const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+        const uni = a.w * a.h + b.w * b.h - inter;
+        return uni > 0 ? inter / uni : 0;
+      }
+
+      function predictBox(t, now) {
+        const dt = Math.min(Math.max(0, now - t.lastSeen), PREDICT_MAX_MS);
+        return { x: t.x + t.vx * dt, y: t.y + t.vy * dt, w: t.w, h: t.h };
+      }
+
+      let nextTrackId = 1;
+      function associate(tracks, dets, now) {
+        const pairs = [];
+        tracks.forEach((t, ti) => {
+          const pb = predictBox(t, now);
+          dets.forEach((d, di) => {
+            const o = iou(pb, d);
+            const cd = Math.hypot(pb.x + pb.w / 2 - (d.x + d.w / 2), pb.y + pb.h / 2 - (d.y + d.h / 2)) / Math.max(pb.h, d.h);
+            if (o >= 0.2 || cd < 0.35) pairs.push({ ti, di, s: o + (1 - Math.min(cd, 1)) * 0.3 });
+          });
+        });
+        pairs.sort((a, b) => b.s - a.s);
+        const usedT = new Set(), usedD = new Set();
+        pairs.forEach(p => {
+          if (usedT.has(p.ti) || usedD.has(p.di)) return;
+          usedT.add(p.ti); usedD.add(p.di);
+          const t = tracks[p.ti], d = dets[p.di];
+          const dt = Math.max(16, now - t.lastSeen);
+          const ocx = t.x + t.w / 2, ocy = t.y + t.h / 2;
+          const A = 0.6;
+          t.x += (d.x - t.x) * A; t.y += (d.y - t.y) * A;
+          t.w += (d.w - t.w) * A; t.h += (d.h - t.h) * A;
+          const clampV = v => Math.max(-1.5, Math.min(1.5, v));
+          t.vx = t.vx * 0.5 + clampV((t.x + t.w / 2 - ocx) / dt) * 0.5;
+          t.vy = t.vy * 0.5 + clampV((t.y + t.h / 2 - ocy) / dt) * 0.5;
+          t.score = t.score * 0.5 + d.score * 0.5;
+          t.raw = d; t.hits++; t.frame++; t.lastSeen = now;
+        });
+        dets.forEach((d, di) => {
+          if (usedD.has(di)) return;
+          tracks.push({
+            id: nextTrackId++, x: d.x, y: d.y, w: d.w, h: d.h, vx: 0, vy: 0,
+            score: d.score, raw: d, hits: 1, frame: 0, lastSeen: now,
+            evals: 0, marginEma: null, simEma: null, isTarget: false
+          });
+        });
+        return tracks.filter(t => now - t.lastSeen <= TRACK_TTL_MS);
+      }
+
+      function evaluateTrack(t, m) {
+        t.marginEma = t.marginEma == null ? m.margin : 0.5 * t.marginEma + 0.5 * m.margin;
+        t.simEma = t.simEma == null ? m.score : 0.5 * t.simEma + 0.5 * m.score;
+        t.evals++;
+        if (!t.isTarget && t.evals >= 2 && t.marginEma >= 0) t.isTarget = true;
+        else if (t.isTarget && t.marginEma < -0.05) t.isTarget = false;
+      }
+      /* PURE-END */
+
+      const ID = { targets: [], skipped: false };
+      const scan = {
+        active: false, samples: [], lastSample: 0, preview: [],
+        onDone: null, onSkip: null, fromLobby: false, startedCamera: false
+      };
+      const SCAN_SAMPLES = 14;
+      const SCAN_SAMPLE_MS = 230;
+      let tracks = [];
+      let detEdge = 320;
+      let detMsEma = 0;
+      let detFrames = 0;
+      let lastDetVideoTime = -1;
 
       let aiModel = null;
       let aiLoading = false;
@@ -863,6 +1094,11 @@
         }
         state.camActive = false;
         state.detections = [];
+        tracks = [];
+      }
+
+      function ensureCamera() {
+        return state.camActive ? Promise.resolve(true) : startCamera();
       }
 
       async function startCamera() {
@@ -925,8 +1161,10 @@
           await loadScriptOnce('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.10.0/dist/tf.min.js');
           await loadScriptOnce('https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.2/dist/coco-ssd.min.js');
           if (typeof cocoSsd === 'undefined') throw new Error('coco-ssd global missing after load');
+          if (typeof tf !== 'undefined' && tf.ready) await tf.ready();
           aiModel = await cocoSsd.load({ base: 'lite_mobilenet_v2' });
-          $('aiBadge').textContent = 'AI: ACTIVE';
+          try { await aiModel.detect(detCanvas, 1); } catch (e) { /* warm-up only */ }
+          setAiBadge();
         } catch (err) {
           console.warn('[ai] model unavailable', err);
           $('aiBadge').textContent = state.simMode ? 'SIM: ACTIVE' : 'AI: OFFLINE';
@@ -947,40 +1185,237 @@
         };
       }
 
+      function setAiBadge() {
+        if (state.simMode || !aiModel) return;
+        $('aiBadge').textContent = ID.targets.length ? 'AI: ID-LOCK' : 'AI: OPEN';
+      }
+
+      function describeBox(bx) {
+        const vw = video.videoWidth, vh = video.videoHeight;
+        const x = Math.max(0, bx.x), y = Math.max(0, bx.y);
+        const w = Math.min(vw, bx.x + bx.w) - x, h = Math.min(vh, bx.y + bx.h) - y;
+        if (w < 8 || h < 16) return null;
+        sigCtx.drawImage(video, x, y, w, h, 0, 0, SIG_W, SIG_H);
+        return describePixels(sigCtx.getImageData(0, 0, SIG_W, SIG_H).data, SIG_W, SIG_H);
+      }
+
+      function personEligible(p) {
+        const vh = video.videoHeight;
+        const ar = p.w / p.h;
+        return p.h / vh >= (ID.targets.length ? MIN_H_ID : MIN_H_OPEN) && ar >= 0.2 && ar <= 1.0 && p.w >= 24;
+      }
+
+      function resetIdentities() {
+        tracks.forEach(t => { t.evals = 0; t.marginEma = null; t.simEma = null; t.isTarget = false; });
+      }
+
+      function ingestPersons(persons, vh, now) {
+        tracks = associate(tracks, persons.filter(personEligible), now);
+        if (ID.targets.length) {
+          let budget = 2;
+          for (const t of tracks) {
+            if (budget <= 0) break;
+            if (t.lastSeen !== now || t.hits < 2) continue;
+            const due = t.isTarget ? (t.frame % 5 === 0) : (t.evals < 6 || t.frame % 10 === 0);
+            if (!due) continue;
+            const desc = describeBox(t.raw);
+            if (!desc) continue;
+            const clipped = t.raw.y < 3 || t.raw.y + t.raw.h > vh - 3;
+            evaluateTrack(t, matchScore(desc, ID.targets, clipped ? CLIP_WEIGHTS : null));
+            budget--;
+          }
+        }
+        state.detections = tracks;
+      }
+
+      // Returns screen-space boxes, extrapolated with each track's velocity so
+      // the overlay stays smooth between detector passes.
+      function getTrackBoxes(now) {
+        const vw = video.videoWidth, vh = video.videoHeight;
+        if (!vw || !vh) return [];
+        const { scale, offX, offY } = coverFit(vw, vh);
+        const idMode = ID.targets.length > 0;
+        const out = [];
+        for (const t of tracks) {
+          if (now - t.lastSeen > TRACK_TTL_MS) continue;
+          if (t.hits < (idMode ? 2 : OPEN_MIN_HITS)) continue;
+          if (idMode && !t.isTarget) continue;
+          const p = predictBox(t, now);
+          const pct = Math.round(100 * (idMode ? Math.min(0.99, t.simEma || 0) : t.score));
+          out.push({
+            bbox: [p.x * scale + offX, p.y * scale + offY, p.w * scale, p.h * scale],
+            score: t.score,
+            label: (idMode ? 'TARGET ' : 'HOSTILE ') + pct + '%'
+          });
+        }
+        return out;
+      }
+
+      function tuneDetector(ms) {
+        detMsEma = detMsEma ? detMsEma * 0.85 + ms * 0.15 : ms;
+        if (++detFrames % 15 !== 0) return;
+        if (detMsEma > 90 && detEdge > 224) detEdge -= 32;
+        else if (detMsEma < 40 && detEdge < 416) detEdge += 32;
+      }
+
       async function runDetector() {
-        if (detecting || !aiModel || !state.inGame || !state.camActive || state.simMode) return;
+        if (detecting || !aiModel || !state.camActive) return;
+        if (!(state.inGame || scan.active)) return;
+        if (state.simMode && !scan.active) return;
         if (video.readyState < 2 || !video.videoWidth) return;
         detecting = true;
+        const t0 = performance.now();
         try {
+          lastDetVideoTime = video.currentTime;
           const vw = video.videoWidth;
           const vh = video.videoHeight;
-          const down = Math.min(1, DETECT_MAX_EDGE / Math.max(vw, vh));
+          const down = Math.min(1, detEdge / Math.max(vw, vh));
           const dw = Math.max(1, Math.round(vw * down));
           const dh = Math.max(1, Math.round(vh * down));
           if (detCanvas.width !== dw) detCanvas.width = dw;
           if (detCanvas.height !== dh) detCanvas.height = dh;
           detCtx.drawImage(video, 0, 0, dw, dh);
 
-          const preds = await aiModel.detect(detCanvas);
-          if (!state.inGame || !state.camActive || state.simMode) return;
+          const preds = await aiModel.detect(detCanvas, 8);
+          if (!(state.inGame || scan.active) || !state.camActive) return;
 
-          const { scale, offX, offY } = coverFit(vw, vh);
-          const kx = scale * vw / dw;
-          const ky = scale * vh / dh;
-          state.detections = preds
-            .filter(p => p.class === 'person' && p.score > 0.45)
-            .map(p => ({
-              bbox: [p.bbox[0] * kx + offX, p.bbox[1] * ky + offY, p.bbox[2] * kx, p.bbox[3] * ky],
-              score: p.score
-            }));
-          state.detectionsAt = performance.now();
+          const now = performance.now();
+          const sx = vw / dw, sy = vh / dh;
+          const persons = preds
+            .filter(p => p.class === 'person' && p.score >= PERSON_MIN_SCORE)
+            .map(p => ({ x: p.bbox[0] * sx, y: p.bbox[1] * sy, w: p.bbox[2] * sx, h: p.bbox[3] * sy, score: p.score }));
+
+          if (scan.active) scanStep(persons, vw, vh, now);
+          else if (!state.simMode) ingestPersons(persons, vh, now);
+          state.detectionsAt = now;
           detectFailing = false;
+          tuneDetector(now - t0);
         } catch (err) {
           if (!detectFailing) console.warn('[ai] detect failed', err);
           detectFailing = true;
         } finally {
           detecting = false;
         }
+      }
+
+      // Runs the detector as fast as it can finish, once per new camera frame.
+      function detectPump() {
+        requestAnimationFrame(detectPump);
+        if (detecting || video.currentTime === lastDetVideoTime) return;
+        runDetector();
+      }
+
+      /* ---------- TARGET SCAN (Option A) ---------- */
+      const sigCanvas = document.createElement('canvas');
+      sigCanvas.width = SIG_W;
+      sigCanvas.height = SIG_H;
+      const sigCtx = sigCanvas.getContext('2d', { willReadFrequently: true });
+
+      function notify(msg, color) {
+        if (state.inGame) addKillfeed(msg, color || '#6ee7b7');
+        else toast(msg);
+      }
+
+      function refreshScanUI() {
+        const n = ID.targets.length;
+        const el = $('scanStatus');
+        el.textContent = n
+          ? `${n} TARGET${n > 1 ? 'S' : ''} ENROLLED — ID-LOCK ON. ONLY SCANNED PEOPLE ARE DETECTED.`
+          : 'NO TARGET SCANNED — OPEN MODE (CLOSE PEOPLE ONLY)';
+        el.style.color = n ? '#6ee7b7' : '#fcd34d';
+        $('btnClearScan').disabled = !n;
+        $('btnClearScan').style.opacity = n ? '1' : '0.45';
+      }
+
+      function setScanUI(msg, frac) {
+        $('scanMsg').textContent = msg;
+        $('scanBarFill').style.width = Math.round(Math.min(1, frac) * 100) + '%';
+      }
+
+      function openScan(opts) {
+        opts = opts || {};
+        AudioSys.init();
+        scan.active = true;
+        scan.samples = [];
+        scan.lastSample = 0;
+        scan.preview = [];
+        scan.onDone = opts.onDone || null;
+        scan.onSkip = opts.onSkip || null;
+        scan.fromLobby = !state.inGame;
+        scan.startedCamera = !state.camActive;
+        $('btnScanSkip').classList.toggle('hidden', !opts.allowSkip);
+        setScanUI('STARTING CAMERA…', 0);
+        $('scanOverlay').classList.remove('hidden');
+        if (scan.fromLobby) $('lobbyOverlay').classList.add('hidden');
+        state.lockedTarget = null;
+        setLockUI(null);
+        ensureCamera().then(() => {
+          if (!scan.active) return;
+          if (!state.camActive) {
+            closeScan(false);
+            notify('CAMERA UNAVAILABLE — SCAN NEEDS A LIVE CAMERA', '#f87171');
+            return;
+          }
+          lazyLoadAI();
+          setScanUI(aiModel ? 'FRAME THE TARGET — FULL BODY IN THE GUIDE' : 'LOADING AI MODEL…', 0);
+        });
+      }
+
+      function closeScan(keepCamera) {
+        scan.active = false;
+        scan.preview = [];
+        $('scanOverlay').classList.add('hidden');
+        if (scan.fromLobby && !state.inGame) {
+          $('lobbyOverlay').classList.remove('hidden');
+          if (!keepCamera && scan.startedCamera && !pc) stopCamera();
+        }
+      }
+
+      function scanStep(persons, vw, vh, now) {
+        const { scale, offX, offY } = coverFit(vw, vh);
+        scan.preview = persons.map(p => ({ bbox: [p.x * scale + offX, p.y * scale + offY, p.w * scale, p.h * scale], ok: false }));
+        let ok = false, msg = '';
+        if (!aiModel) msg = 'LOADING AI MODEL…';
+        else if (!persons.length) msg = 'NO PERSON FOUND — STEP BACK SO FULL BODY FITS';
+        else if (persons.length > 1) msg = 'ONLY ONE PERSON IN FRAME PLEASE';
+        else {
+          const p = persons[0];
+          if (p.y < 3 || p.y + p.h > vh - 3) msg = 'STEP BACK — HEAD TO FEET MUST FIT';
+          else if (p.h / vh < 0.5) msg = 'MOVE CLOSER — FILL THE GUIDE';
+          else if (Math.abs(p.x + p.w / 2 - vw / 2) > vw * 0.25) msg = 'CENTER THE TARGET';
+          else ok = true;
+        }
+        if (!ok) { setScanUI(msg, scan.samples.length / SCAN_SAMPLES); return; }
+        scan.preview[0].ok = true;
+        if (now - scan.lastSample >= SCAN_SAMPLE_MS) {
+          const d = describeBox(persons[0]);
+          if (d) { scan.samples.push(d); scan.lastSample = now; }
+        }
+        const n = scan.samples.length;
+        setScanUI(n >= SCAN_SAMPLES / 2 ? 'NOW TURN AROUND SLOWLY…' : 'HOLD STILL — SCANNING…', n / SCAN_SAMPLES);
+        if (n >= SCAN_SAMPLES) finishScan();
+      }
+
+      function finishScan() {
+        ID.targets.push(buildTemplate(scan.samples));
+        if (ID.targets.length > 3) ID.targets.shift();
+        ID.skipped = false;
+        resetIdentities();
+        const cb = scan.onDone;
+        closeScan(!!cb);
+        refreshScanUI();
+        setAiBadge();
+        notify(`TARGET ENROLLED (${ID.targets.length}) — ID-LOCK ACTIVE`);
+        if (cb) cb();
+      }
+
+      function drawScanPreview() {
+        scan.preview.forEach(p => {
+          const [x, y, w, h] = p.bbox;
+          ctx.strokeStyle = p.ok ? '#34d399' : '#f59e0b';
+          ctx.lineWidth = p.ok ? 3 : 2;
+          ctx.strokeRect(x, y, w, h);
+        });
       }
 
       function resizeCanvas() {
@@ -1059,15 +1494,14 @@
       function renderLoop() {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-        if (state.inGame) {
+        if (scan.active) {
+          drawScanPreview();
+          state.lockedTarget = null;
+          setLockUI(null);
+        } else if (state.inGame) {
           if (!state.camActive) drawRadarBackground();
 
-          let boxes = [];
-          if (state.simMode) {
-            boxes = getSimDetections();
-          } else if (performance.now() - state.detectionsAt < DETECTION_TTL_MS) {
-            boxes = state.detections;
-          }
+          const boxes = state.simMode ? getSimDetections() : getTrackBoxes(performance.now());
 
           const cx = canvas.width / 2;
           const cy = canvas.height / 2;
@@ -1112,7 +1546,7 @@
 
             ctx.fillStyle = col;
             ctx.font = 'bold 11px ui-monospace, monospace';
-            ctx.fillText(det.isSim ? 'SIM TARGET' : `HOSTILE ${Math.round(det.score * 100)}%`, x + 4, Math.max(14, y - 6));
+            ctx.fillText(det.isSim ? 'SIM TARGET' : det.label, x + 4, Math.max(14, y - 6));
           });
 
           state.lockedTarget = locked;
@@ -1409,9 +1843,10 @@
               $('netBadge').textContent = 'LAN: CONNECTED';
               $('netBadge').style.color = '#6ee7b7';
               setInGameUI(true);
-              startCamera().finally(lazyLoadAI);
+              ensureCamera().finally(lazyLoadAI);
               sendNet({ type: 'JOIN', id: state.id, callsign: state.callsign });
               addKillfeed('P2P LINK ESTABLISHED', '#34d399');
+              if (!ID.targets.length) addKillfeed('NO TARGET SCANNED — TAP SCAN FOR ID-LOCK', '#fcd34d');
             } else if (peer.connectionState === 'disconnected' || peer.connectionState === 'failed') {
               state.connected = false;
               $('netBadge').textContent = 'LAN: LOST';
@@ -1618,16 +2053,45 @@
         });
       });
 
-      $('btnDeploy').addEventListener('click', () => {
-        AudioSys.init();
-        enableCompass();
-        readCallsign();
+      function deploySolo() {
         leaveNetwork();
         addDummy();
         $('netBadge').textContent = 'SOLO RANGE';
         $('netBadge').style.color = '#fcd34d';
         setInGameUI(true);
-        startCamera().finally(lazyLoadAI);
+        ensureCamera().finally(lazyLoadAI);
+      }
+
+      $('btnDeploy').addEventListener('click', () => {
+        AudioSys.init();
+        enableCompass();
+        readCallsign();
+        if (!ID.targets.length && !ID.skipped) {
+          openScan({
+            allowSkip: true,
+            onDone: deploySolo,
+            onSkip: () => { ID.skipped = true; deploySolo(); }
+          });
+          return;
+        }
+        deploySolo();
+      });
+
+      $('btnStartScan').addEventListener('click', () => openScan({}));
+      $('btnRescan').addEventListener('click', () => openScan({}));
+      $('btnClearScan').addEventListener('click', () => {
+        ID.targets = [];
+        ID.skipped = false;
+        resetIdentities();
+        refreshScanUI();
+        setAiBadge();
+        notify('TARGETS CLEARED — OPEN MODE', '#fcd34d');
+      });
+      $('btnScanCancel').addEventListener('click', () => closeScan(false));
+      $('btnScanSkip').addEventListener('click', () => {
+        const cb = scan.onSkip;
+        closeScan(!!cb);
+        if (cb) cb();
       });
 
       $('btnHost').addEventListener('click', async () => {
@@ -1776,7 +2240,9 @@
       updateHUD();
       updateScoreboard();
       setInGameUI(false);
-      setInterval(runDetector, DETECT_INTERVAL_MS);
+      refreshScanUI();
+      requestAnimationFrame(detectPump);
+      setTimeout(lazyLoadAI, 400);   // download + warm up the model while the player is in the lobby
       requestAnimationFrame(renderLoop);
     })();
   </script>
